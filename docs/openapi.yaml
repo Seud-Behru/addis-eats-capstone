@@ -1,0 +1,250 @@
+openapi: 3.0.3
+info:
+  title: Addis Eats API
+  version: 1.0.0
+  description: Food-delivery REST API connecting customers, restaurants, couriers, and operators in Addis Ababa.
+servers:
+  - url: http://localhost:8080/v1
+    description: Local development server
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+    Dish:
+      type: object
+      properties:
+        id: { type: string, example: dish-001 }
+        restaurant_id: { type: string, example: rest-001 }
+        name: { type: string, example: Doro Wat }
+        price_santim: { type: integer, format: int64, example: 50000 }
+        is_fasting: { type: boolean }
+        available: { type: boolean }
+        image_key: { type: string }
+        image_type: { type: string }
+    OrderItem:
+      type: object
+      properties:
+        order_id: { type: string }
+        dish_id: { type: string, example: dish-001 }
+        quantity: { type: integer, example: 2 }
+        unit_price_santim: { type: integer, format: int64, example: 50000 }
+    Order:
+      type: object
+      properties:
+        id: { type: string, example: order-101 }
+        user_id: { type: string }
+        restaurant_id: { type: string }
+        courier_id: { type: string, nullable: true }
+        area: { type: string, example: Bole }
+        status:
+          type: string
+          enum: [pending, accepted, preparing, on_the_way, delivered, cancelled]
+        rejection_reason: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderItem' }
+        subtotal_santim: { type: integer, format: int64 }
+        delivery_santim: { type: integer, format: int64 }
+        service_santim: { type: integer, format: int64 }
+        total_santim: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+paths:
+  /healthcheck:
+    get:
+      summary: Check API health
+      security: []
+      responses:
+        '200': { description: API is healthy }
+  /auth/login:
+    post:
+      summary: Authenticate a user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, password]
+              properties:
+                phone: { type: string, example: '+251911000001' }
+                password: { type: string, example: AddisEats2027! }
+      responses:
+        '200': { description: Issued access and refresh tokens }
+        '401': { description: Invalid credentials }
+        '429': { description: Too many requests }
+  /auth/refresh:
+    post:
+      summary: Rotate refresh token and issue new access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '200': { description: Rotated token pair }
+        '401': { description: Invalid or expired refresh token }
+  /dishes:
+    get:
+      summary: List and filter dishes
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: restaurant_id, in: query, schema: { type: string } }
+        - { name: is_fasting, in: query, schema: { type: boolean } }
+        - { name: available, in: query, schema: { type: boolean } }
+        - { name: max_price_santim, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: Matching dishes }
+    post:
+      summary: Create a dish (restaurant only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, price_santim]
+              properties:
+                name: { type: string }
+                price_santim: { type: integer }
+                is_fasting: { type: boolean }
+                available: { type: boolean }
+      responses:
+        '201': { description: Dish created }
+        '403': { description: Forbidden }
+        '422': { description: Validation error }
+  /dishes/{id}:
+    get:
+      summary: Retrieve a single dish
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Dish details }
+        '404': { description: Not found }
+    patch:
+      summary: Update a dish (owning restaurant only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Dish updated }
+        '403': { description: Forbidden }
+        '404': { description: Not found }
+  /dishes/{id}/image:
+    post:
+      summary: Upload dish image (owning restaurant only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image: { type: string, format: binary }
+      responses:
+        '200': { description: Image uploaded }
+        '422': { description: Unsupported type or size exceeded }
+  /orders:
+    post:
+      summary: Create an order (customer only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, area]
+              properties:
+                area: { type: string, example: Bole }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [dish_id, quantity]
+                    properties:
+                      dish_id: { type: string, example: dish-001 }
+                      quantity: { type: integer, example: 2 }
+      responses:
+        '201': { description: Order created with server-calculated totals }
+        '400': { description: Malformed JSON or unknown fields }
+        '422': { description: Invalid order data }
+    get:
+      summary: List orders scoped to the authenticated user's role
+      responses:
+        '200': { description: Authorized orders }
+  /orders/{id}:
+    get:
+      summary: Retrieve an order (404 if not found or unauthorized)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Order details }
+        '404': { description: Order not found or not accessible }
+    patch:
+      summary: Update order status along the lifecycle
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [pending, accepted, preparing, on_the_way, delivered, cancelled]
+                rejection_reason: { type: string }
+                courier_id: { type: string }
+      responses:
+        '200': { description: Order updated }
+        '403': { description: Role not permitted }
+        '404': { description: Order not found or not accessible }
+        '422': { description: Invalid status transition }
+  /orders/{id}/stream:
+    get:
+      summary: Real-time order updates (WebSocket upgrade or SSE fallback)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '101': { description: Switching protocols to WebSocket }
+        '200': { description: Server-Sent Events stream }
+        '404': { description: Order not found or not accessible }
+  /complaints:
+    post:
+      summary: Submit a complaint for an accessible order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id, text, category]
+              properties:
+                order_id: { type: string }
+                text: { type: string }
+                category:
+                  type: string
+                  enum: [late_delivery, wrong_item, quality, service, other]
+      responses:
+        '201': { description: Complaint submitted }
+        '404': { description: Order not found or not accessible }
+        '422': { description: Validation error }
